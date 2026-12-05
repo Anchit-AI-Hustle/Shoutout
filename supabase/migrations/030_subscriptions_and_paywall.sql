@@ -250,39 +250,7 @@ revoke execute on function create_authenticated_brief_for_artist(
 grant execute on function create_authenticated_brief_for_artist(
   uuid, date, text, text, text[], bigint, bigint, int, text) to authenticated;
 
--- ---------------------------------------------------- gate: listing yourself
--- A profile may exist as a draft on any plan; it becomes publicly listed
--- only with an entitlement. Draft-then-pay is a far better funnel than
--- refusing to let someone type their own name in.
-
-alter table artists add column if not exists listed boolean not null default false;
-create index if not exists artists_listed_idx on artists (listed) where listed;
-
-create or replace function assert_can_list_artist()
-returns trigger language plpgsql set search_path = public as $$
-begin
-  if new.listed and not coalesce(old.listed, false) then
-    if not has_entitlement('list_artist_profile', new.org_id) then
-      raise exception 'SUBSCRIPTION_REQUIRED: listing a profile publicly needs an active plan';
-    end if;
-    if (select count(*) from artists a
-        where a.org_id = new.org_id and a.listed and a.id <> new.id)
-       >= coalesce((select p.max_artist_profiles from subscriptions s
-                    join plans p on p.tier = s.tier where s.org_id = new.org_id), 2147483647)
-    then
-      raise exception 'PLAN_LIMIT_REACHED: your plan does not allow another listed profile';
-    end if;
-  end if;
-  return new;
-end $$;
-
-create trigger artists_listing_requires_plan
-  before insert or update of listed on artists
-  for each row execute function assert_can_list_artist();
-
--- Existing seeded profiles predate the gate; grandfather them so the
--- homepage and SEO pages do not empty out on deploy.
-update artists set listed = true where listed = false;
+-- The public listing gate is defined after the grandfathering backfill below.
 
 -- [applied as: entitlement_enforcement]
 create or replace function has_entitlement(p_entitlement text, p_org_id uuid default null)
