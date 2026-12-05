@@ -8,12 +8,8 @@ name: CI
 # and packages/discovery don't exist yet. test:money is also still a stub.
 # Neither may be removed from this order.
 #
-# test:rls (B2, docs/10-TESTING.md Gate 1) needs a SUPABASE_DB_URL repo secret:
-# a direct Postgres connection string using the `postgres` role (bypasses RLS
-# for seeding test fixtures — this is test infrastructure, not a production
-# request path). Settings → Secrets and variables → Actions → New repository
-# secret. Without it this step fails closed, which is correct: an RLS gate
-# that silently skips is worse than no gate at all.
+# RLS tests use a clean runner-local Supabase database. The postgres role can
+# seed fixtures without giving CI any hosted database credentials.
 
 on:
   push:
@@ -33,7 +29,7 @@ concurrency:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
 
@@ -50,9 +46,33 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:boundaries
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.79.0
+      - name: Start isolated Supabase database
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          db_dir="$(mktemp -d "$RUNNER_TEMP/shoutout-db.XXXXXX")"
+          mkdir -p "$db_dir/supabase/migrations"
+          cp supabase/config.toml "$db_dir/supabase/"
+          # Two historical migrations share prefix 035. Assign unique versions
+          # only in this disposable copy; preserve committed order and SQL.
+          shopt -s nullglob
+          files=(supabase/migrations/*.sql)
+          (( ${#files[@]} > 0 ))
+          i=0
+          for file in "${files[@]}"; do
+            i=$((i+1))
+            printf -v version '%014d' "$i"
+            cp "$file" "$db_dir/supabase/migrations/${version}_${file##*/}"
+          done
+          cd "$db_dir"
+          supabase db start
       - run: pnpm test:rls
         env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
       - run: pnpm test:money
       - run: pnpm build
       # test:e2e (@critical) enabled once Playwright specs exist — see docs/10-TESTING.md Gate 3
