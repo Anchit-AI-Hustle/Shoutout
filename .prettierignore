@@ -6,3 +6,7 @@ coverage
 pnpm-lock.yaml
 supabase/.branches
 supabase/.temp
+.claude/skills/website-creation/
+.claude/skills/taste-search/
+.claude/skills/taste-director/
+.claude/skills/brand-adherence/
